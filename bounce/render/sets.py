@@ -1270,7 +1270,18 @@ def prop(p, fps=24):
                 r = sets_school.turkey((x, y, z), p.get("yaw", 0), p.get("scale", 1.0), p.get("style", "turkey"))
         else:
             r = _models().place(p["id"], (x, y, z), yaw=p.get("yaw", 0), scale=p.get("scale", 1.0),
-                                shadows=p.get("shadows", True))
+                                shadows=p.get("shadows", True), rig=bool(p.get("motion")),
+                                effects=p.get("effects", False))
+            if p.get("motion"):
+                import json
+                import prop_motion
+                family = p.get("rig_type", "r15")
+                if family not in ("r6", "r15"):
+                    raise ValueError("Expected r6 or r15")
+                with open(os.path.join(ROOT, "assets", "anims", family + ".json"), encoding="utf8") as src:
+                    clip = json.load(src)[p["motion"]]
+                if not prop_motion.animate(r, clip, fps, p.get("first_frame", 1)):
+                    raise ValueError("No compatible joint tracks for this model")
         for key in p.get("path", []):         # animated prop: keys (t, x, y, yaw[, z, pitch]), linear between
             t, px, py, pyaw = key[:4]
             pz = key[4] if len(key) > 4 else z

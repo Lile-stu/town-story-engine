@@ -94,6 +94,28 @@ def _mesh_geo(ref):
     return np.array(m["verts"], dtype=np.float64), np.array(m["faces"], dtype=np.int64), np.array(m["uvs"], dtype=np.float64)
 
 
+def _classic_head(segments=48):
+    """Rounded Roblox SpecialMesh Head, unit dimensions before mesh Scale."""
+    profile = [(0, -.5), (.34, -.5), (.42, -.48), (.48, -.42), (.5, -.34),
+               (.5, .34), (.48, .42), (.42, .48), (.34, .5), (0, .5)]
+    vertices, faces = [], []
+    for layer, (radius, y) in enumerate(profile):
+        for i in range(segments):
+            angle = i * 2 * np.pi / segments
+            vertices.append((radius*np.sin(angle), y, radius*np.cos(angle)))
+            if layer:
+                a = (layer-1)*segments + i
+                b = (layer-1)*segments + (i+1) % segments
+                if layer > 1:
+                    faces.append((a,b,a+segments))
+                if layer < len(profile)-1:
+                    faces.append((b,b+segments,a+segments))
+    return np.asarray(vertices), np.asarray(faces)
+
+
+_HEAD = _classic_head()
+
+
 def _walk(inst, B, skip_unions):
     for x in inst.children:
         cls, p = x.class_name, x.props
@@ -147,6 +169,9 @@ def _walk(inst, B, skip_unions):
                             else:
                                 B.add(w, f, color, group)
                             B.stats["meshes"] += 1
+                            done = True
+                        elif mt == 0 and sm.class_name == "SpecialMesh":
+                            B.add(_xf(_HEAD[0], (1,1,1), cf, sc, off), _HEAD[1], color, group)
                             done = True
                         elif mt in (3, 4, 6, 2):
                             base = {3: _BALL, 4: _CYL, 6: (_BOX_V, _BOX_F), 2: (_WEDGE_V, _WEDGE_F)}[mt]
@@ -219,10 +244,16 @@ def _decals(part, builder, size, cf, start):
             a, b, c = local[np.asarray(triangles).reshape(-1, 3)].transpose(1, 0, 2)
             normals = np.cross(b-a, c-a)
             mask = (normals @ normal > 0) & (np.argmax(abs(normals), axis=1) == face % 3)
+            head = face == 5 and any(c.class_name == "SpecialMesh" and c.props.get("MeshType") == 0
+                                     for c in part.children)
+            if head:
+                mask = normals @ normal > 0
             if not mask.any():
                 continue
             faces = np.asarray(triangles).reshape(-1, 3)[mask]
             uv = np.column_stack((.5 + unit @ right, .5 - unit @ up))
+            if head:
+                uv[:,0] = .5 + np.arctan2(unit @ right, unit @ normal) / np.pi
             verts = world + (rotation @ normal) * min(.005, max(extents)*.002)
         builder.textured.append(dict(v=verts, f=faces,
                                      uv=uv, tex=tex, color=props.get("Color3", (1,1,1)), decal=True, alpha=alpha))
