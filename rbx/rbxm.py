@@ -214,6 +214,7 @@ def _load_binary(data):
             classes[cid] = ids
             for i in ids:
                 inst[i] = Instance(cname)
+                inst[i].ref = i
         elif name == b"PROP":
             cid = c.i32(); pname = c.string().decode(); t = c.u8()
             ids = classes[cid]

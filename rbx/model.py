@@ -4,7 +4,7 @@
 
 Handles Parts (block, ball, cylinder), WedgeParts, CornerWedgeParts, MeshParts, SpecialMeshes, neon and glass.
 UnionOperations (Roblox's boolean-carved parts) are approximated by their bounding box unless skip_unions is set;
-decals and surface textures are ignored. Output is already in Blender space (x, -z, y), in studs, with the
+Decals are projected onto part faces. Output is already in Blender space (x, -z, y), in studs, with the
 model's base centred on the origin and resting on z = 0.
 """
 import io
@@ -66,6 +66,8 @@ _CYL, _BALL = _cyl(), _ball()
 class Builder:
     def __init__(self):
         self.groups = {k: dict(v=[], f=[], c=[], n=0) for k in ("solid", "glass", "neon")}
+        self.ranges = {}
+        self.owner = None
         self.textured = []                 # dict(v, f, uv, tex_id, color)
         self.stats = dict(parts=0, wedges=0, meshes=0, unions=0, skipped=0, mesh_fail=0)
 
@@ -77,6 +79,7 @@ class Builder:
         g["v"].append(verts)
         g["f"].append(faces + g["n"])
         g["c"].append(np.tile(np.array(color, dtype=np.float32), (len(faces), 1)))
+        self.ranges.setdefault(group, []).append((self.owner, g["n"], len(verts)))
         g["n"] += len(verts)
 
 
@@ -94,6 +97,8 @@ def _mesh_geo(ref):
 def _walk(inst, B, skip_unions):
     for x in inst.children:
         cls, p = x.class_name, x.props
+        B.owner = getattr(x, "ref", None)
+        start = len(B.textured)
         size = p.get("size") or p.get("Size")
         cf = p.get("CFrame")
         if cls in ("Part", "WedgePart", "CornerWedgePart", "TrussPart", "MeshPart", "UnionOperation", "Seat", "SpawnLocation", "VehicleSeat") and size and cf:
@@ -108,11 +113,11 @@ def _walk(inst, B, skip_unions):
                 B.stats["skipped"] += 1
             elif cls == "MeshPart":
                 try:
-                    v, f, uv = _mesh_geo(p.get("MeshId") or p.get("MeshID"))
+                    v, f, uv = _mesh_geo(p.get("MeshId") or p.get("MeshID") or p.get("MeshContent"))
                     init = p.get("InitialSize") or size
                     sc = [s / i if i else 1.0 for s, i in zip(size, init)]
                     w = _xf(v, (1, 1, 1), cf, sc)
-                    tex = p.get("TextureID") or p.get("TextureId")
+                    tex = p.get("TextureID") or p.get("TextureId") or p.get("TextureContent")
                     if tex and fetch.asset_id(tex):
                         if len(f):
                             B.textured.append(dict(v=w, f=f.reshape(-1, 3), uv=uv, tex=fetch.asset_id(tex), color=color))
@@ -132,10 +137,10 @@ def _walk(inst, B, skip_unions):
                     sc, off = sm.props.get("Scale", (1, 1, 1)), sm.props.get("Offset", (0, 0, 0))
                     mt = sm.props.get("MeshType", 6 if sm.class_name == "BlockMesh" else 4)
                     try:
-                        if sm.class_name == "SpecialMesh" and mt == 5 and sm.props.get("MeshId"):
-                            v, f, uv = _mesh_geo(sm.props["MeshId"])
+                        if sm.class_name == "SpecialMesh" and mt == 5 and (sm.props.get("MeshId") or sm.props.get("MeshContent")):
+                            v, f, uv = _mesh_geo(sm.props.get("MeshId") or sm.props["MeshContent"])
                             w = _xf(v, (1, 1, 1), cf, sc, off)
-                            tex = sm.props.get("TextureId")
+                            tex = sm.props.get("TextureId") or sm.props.get("TextureContent")
                             vc = sm.props.get("VertexColor", (1, 1, 1))
                             if tex and fetch.asset_id(tex):
                                 B.textured.append(dict(v=w, f=f, uv=uv, tex=fetch.asset_id(tex), color=vc))
@@ -166,7 +171,55 @@ def _walk(inst, B, skip_unions):
                         else:
                             B.add(_xf(_BOX_V, size, cf), _BOX_F, color, group)
                         B.stats["parts"] += 1
+            if tr < 0.98:
+                _decals(x, B, size, cf)
+            for item in B.textured[start:]:
+                item["owner"] = B.owner
         _walk(x, B, skip_unions)
+
+
+def _decals(part, builder, size, cf):
+    # Roblox NormalId order. UV origin is top left as for mesh textures.
+    for child in part.children:
+        if child.class_name != "Decal":
+            continue
+        props = child.props
+        tex = fetch.asset_id(props.get("Texture") or props.get("TextureContent") or props.get("ColorMapContent"))
+        alpha = 1 - props.get("Transparency", 0)
+        if not tex or alpha <= 0:
+            continue
+        face = props.get("Face", 5)
+        normal = np.eye(3)[face % 3] * (1 if face < 3 else -1)
+        up = np.array([0, 1, 0]) if face % 3 != 1 else np.array([0, 0, -normal[1]])
+        right = np.cross(up, normal)
+        uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
+        quad = np.array([normal*.502 + right*(u-.5) + up*(.5-v) for u,v in uv])
+        builder.textured.append(dict(v=_xf(quad, size, cf), f=np.array([[0,2,1],[0,3,2]]),
+                                     uv=uv, tex=tex, color=props.get("Color3", (1,1,1)), decal=True, alpha=alpha))
+
+
+def _rig(holder, centre):
+    nodes = {o.ref: o for o in holder.descendants() if hasattr(o, "ref")}
+    joints, effects = [], []
+    for obj in nodes.values():
+        p = obj.props
+        if obj.class_name in ("Motor6D", "Weld", "WeldConstraint") and p.get("Enabled", True):
+            a,b = p.get("Part0"),p.get("Part1")
+            if a not in nodes or b not in nodes or not nodes[a].props.get("CFrame"):
+                continue
+            cf = nodes[a].props["CFrame"]
+            pos, rot = p.get("C0", ((0,0,0),np.eye(3).ravel()))
+            pivot = _xf(np.array(pos), (1,1,1), cf) - centre
+            axes = np.reshape(cf[1], (3,3)) @ np.reshape(rot, (3,3))
+            joints.append(dict(parent=a, child=b, part=nodes[b].name, pivot=pivot.tolist(),
+                               axes=axes.tolist(), motor=obj.class_name=="Motor6D"))
+        elif obj.class_name in ("Fire","Smoke") and p.get("Enabled",True) and obj.parent:
+            host = obj.parent
+            if host.props.get("CFrame"):
+                effects.append(dict(kind=obj.class_name, owner=host.ref,
+                                    pos=(np.array(host.props["CFrame"][0])-centre).tolist(),
+                                    color=p.get("Color",(0.4,0.4,0.4)), size=p.get("size_xml",4)))
+    return dict(joints=joints, effects=effects)
 
 
 def convert(asset, skip_unions=False, drop_big_flat=True):
@@ -203,15 +256,20 @@ def convert(asset, skip_unions=False, drop_big_flat=True):
             img.save(os.path.join(out, "tex_%d.png" % t["tex"]))
         except Exception:
             B.stats["mesh_fail"] += 1
+            if not t.get("decal"):
+                # Preserve readable geometry when just the texture is unavailable.
+                data[f"fallback{i}_v"] = to_blender(t["v"])
+                data[f"fallback{i}_f"] = t["f"].astype(np.int32)
+                tex_meta.append(dict(index=i, fallback=True, owner=t.get("owner"), color=list(t["color"])))
             continue
         data["t%d_v" % i] = to_blender(t["v"])
         data["t%d_f" % i] = t["f"].astype(np.int32)
         data["t%d_uv" % i] = t["uv"].astype(np.float32)
-        tex_meta.append(dict(index=i, tex="tex_%d.png" % t["tex"], color=[float(c) for c in t["color"]]))
+        tex_meta.append(dict(index=i, owner=t.get("owner"), decal=t.get("decal", False), alpha=t.get("alpha", 1), tex="tex_%d.png" % t["tex"], color=[float(c) for c in t["color"]]))
     np.savez_compressed(os.path.join(out, "model.npz"), **data)
     size = (hi - lo)
     meta = dict(id=aid, name=getattr(roots[0], "name", str(aid)) if roots else str(aid), size_studs=[float(size[0]), float(size[2]), float(size[1])],
-                textured=tex_meta, stats=B.stats)
+                textured=tex_meta, stats=B.stats, ranges=B.ranges, **_rig(holder, centre))
     json.dump(meta, open(os.path.join(out, "model.json"), "w"), indent=1)
     return out, meta
 
