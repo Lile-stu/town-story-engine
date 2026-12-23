@@ -1,4 +1,4 @@
-# 扎啤小镇 · Town Story Engine
+# Town Story Engine
 
 **本分支贡献者 · Contributors**　[Lile-stu](https://github.com/Lile-stu) · Codex
 本仓库记录 [Lile-stu 分支](https://github.com/Lile-stu/town-story-engine) 对 Roblox 模型导入和 Blender 渲染的改进。源码基于 [Town Story Engine](https://github.com/CocajolaOffical/town-story-engine)，保留 [MIT 许可证](LICENSE)。
