@@ -1,105 +1,37 @@
-# Town Story Engine
+# 扎啤小镇 · Town Story Engine
 
-Make **"In this town..."** story videos: the vertical Roblox-style Shorts where a weird rule runs a whole town.
-Blocky characters in real Roblox clothing, bouncy animation, a narrator, one-word captions, fast cuts. You
-describe the idea; **Claude writes it, stages it, voices it and renders it** on your own computer.
+本仓库记录 [Lile-stu 分支](https://github.com/Lile-stu/town-story-engine) 对 Roblox 模型导入和 Blender 渲染的改进。源码基于 [Town Story Engine](https://github.com/CocajolaOffical/town-story-engine)，保留 [MIT 许可证](LICENSE)。
 
-![The 33 characters that come with it](assets/cast_lineup.jpg)
+## 新增与改进
 
-**Cost:** everything is free except Claude. You need a **Claude Pro plan** (or higher) to use Claude Code. Voices,
-music, Blender and all the tools are free.
+| 功能 | 改动 | 已知限制 |
+| --- | --- | --- |
+| 新版网格 | 读取 MeshContent 和 TextureContent，解码 Roblox 7.00 的 Draco 压缩网格，修复部分配件只显示方块的问题。 | 当前覆盖 COREMESH 第 2 版。 |
+| 角色面部 | 识别经典圆头，沿头部弧面展开正脸贴花，保留透明区域。 | 头型由几何近似生成，尺寸和接缝可能与原版有差异。 |
+| 曲面贴花 | 按贴花朝向筛选三角面，将图案投射到对应表面，减少袖口和脸部悬空方片。 | 复杂曲面的边缘和多层贴花仍可能有偏差。 |
+| 贴图缺失 | 主纹理不可用时保留模型几何和基础颜色。 | 不能恢复源文件中缺少的图片。 |
+| 关节动作 | 保存二进制模型中的 Motor6D 和焊接关系，按部件名称应用内置 R6 或 R15 动作。 | 刚性部件绑定，暂不支持蒙皮变形和脚本驱动行为。 |
+| 火焰和烟雾 | 将部件上的 Fire、Smoke 近似为随时间变化的 Blender 体积效果。 | 需主动开启，暂不支持 Trail。 |
 
----
+## 使用新版导入器
 
-## Start here (about 15 minutes, no coding)
+在仓库根目录运行以下命令。已有旧版转换结果时，重新转换才能生成关节和贴花数据。下载未缓存的资源需要在本机配置 ROBLOX_API_KEY，密钥不要提交到 Git。
 
-New to all of this? **[TUTORIAL.md](TUTORIAL.md)** walks through every click, with what you'll see at each step.
-
-### 1. Get Claude
-
-1. Get a Claude plan at **https://claude.ai** (Pro or higher includes Claude Code).
-2. Install the **Claude desktop app**: **https://claude.ai/download**, and sign in.
-
-### 2. Get this folder
-
-1. On this GitHub page, click the green **Code** button, then **Download ZIP**.
-2. Open your Downloads, right-click the ZIP, click **Extract All**, and put it somewhere easy, like your Desktop.
-
-### 3. Open it in Claude
-
-1. In the Claude app, click **Code** (top left).
-2. Choose this folder (the one with `README.md` in it) as your project folder.
-3. Type: **`set me up`** and press Enter.
-
-Claude checks your computer and installs what's missing: Python packages, FFmpeg (glues picture and sound
-together) and **Blender** (the free 3D program that draws the video). It explains each step and tells you if you
-need to click anything. Then it makes a short **test video** so you know it all works.
-
-### 4. Make videos
-
-Just talk to Claude:
-
-- *"Make a video: in this town, every time you lie, your nose grows."*
-- *"Give me 3 video ideas."*
-- *"Here's my script: ..."* (it uses your words exactly)
-- *"Make a new character: a gym coach with a beard."*
-
-Your finished video appears at `bounce/clips/<name>/out.mp4` (1080x1920, ready for Shorts / TikTok / Reels).
-
----
-
-## Free vs paid options
-
-| part | free option (default) | other options |
-|---|---|---|
-| the brain (script, staging) | (needs Claude Pro) | Claude API key also works in Claude Code |
-| voice | **Microsoft voices** via edge-tts: free, no account | **Kokoro**: free, offline, runs on your PC · **ElevenLabs**: best quality, free plan ~10 min/month, then paid |
-| music | a soft background bed is made for you | drop any instrumental in `audio/music.mp3` (free: YouTube Audio Library, pixabay.com/music) |
-| drawing the video | **Blender** (free) | |
-| characters | 33 included; mix and match into new ones | any Roblox item with a free Roblox API key ([CHARACTERS.md](CHARACTERS.md)) |
-
-Change the voice in `settings.json` (Claude can do it for you: *"use a girl's voice"*, *"switch to Kokoro"*).
-Keys you add (ElevenLabs, Roblox) go in `keys.env`, which never leaves your computer.
-
-**This project never asks for your Roblox password or browser cookie.** If any tool asks for your `.ROBLOSECURITY`
-cookie, don't give it: that's how accounts get stolen.
-
-## What your computer needs
-
-- Windows 10/11 or a Mac (Linux works too). Tested on Windows 11.
-- About 3 GB free space (Blender + this folder + renders).
-- Any normal computer works; a graphics card makes rendering faster. A 60-second video takes roughly 5-30 minutes
-  to render in full quality, depending on the computer.
-- Internet for the free voice (or use the offline Kokoro voice).
-
-## For the curious: doing it by hand
-
-Claude runs these for you, but you can too:
-
-```
-python setup_check.py --fix                         install / check everything
-python make_video.py demo                           test video -> bounce/clips/demo/out.mp4
-python make_video.py new my_video --text "In this town, ..."
-# write bounce/clips/my_video/plan.json  (format: top of bounce/tools/plan_story.py; example: examples/demo)
-python make_video.py voice my_video --target 30     narration + word timings
-python make_video.py check my_video                 fix every problem it lists
-python make_video.py preview my_video               quick look
-python make_video.py final my_video                 full quality
+```shell
+python -m pip install -r requirements.txt
+python -m rbx.model 15001916987
 ```
 
-How it works: `plan.json` says, for each sentence, where it happens, who stands where and what they do on which
-word. The engine animates it with spring physics, picks camera shots, adds extras, footsteps and effects, and
-Blender renders it. Details: [bounce/STORY_PIPELINE.md](bounce/STORY_PIPELINE.md).
+在 Blender 场景的 props 列表里给兼容模型添加动作。下面的模型使用 R15，行走从第 1 帧开始。位移由场景路径单独控制。
 
-## Problems?
+```json
+{"kind":"model","id":"4963204911","pos":[0,0,0],"motion":"walk","rig_type":"r15","first_frame":1,"effects":true}
+```
 
-Tell Claude what happened (*"it says Blender was not found"*). The `setup` skill knows the usual fixes. Or run
-`python setup_check.py` and read the `[MISSING]` lines.
+省略 motion 和 effects 时保持静态。动作名称可在 assets/anims/r15.json 和 assets/anims/r6.json 中查看。导入器不执行模型内的 Roblox 脚本。
 
-## License
+## 验证记录
 
-The code and docs are MIT licensed (see [LICENSE](LICENSE)): use them, change them, make money with your videos.
-Included third-party assets keep their own terms: Roblox avatar items and models belong to Roblox and their
-creators (bundled so the tool works out of the box; use them under Roblox's terms); sound effects are from Kenney
-(CC0) and BigSoundBank (free, don't resell the raw sounds), see `assets/sfx/LICENSES.md`; ground textures are
-ambientCG (CC0); fonts Fredoka and Montserrat are SIL Open Font License. Not affiliated with Roblox.
+- 使用 Python 3.12 和 Blender 5.3.1 重新转换并渲染了 11 款模型。检查了经典圆头、三头角色、巨蛛和新版压缩网格。
+- 使用场景入口给一个 R15 模型绑定行走动作，确认 15 条轨道生成了关键帧。其他角色的动作兼容性需逐个验证。
+- 运行 `python -m unittest -v test_model_import` 可离线检查新版网格、截断数据、经典圆头贴花和旧版网格读取。
