@@ -1,4 +1,4 @@
-"""Roblox .mesh parser (versions 1.x - 5.x). Pure Python, no dependencies.
+"""Roblox .mesh parser (versions 1.x - 5.x and Draco COREMESH v7).
 
 parse_mesh(bytes) -> dict(version, verts[(x,y,z)], normals, uvs[(u,v)], colors, faces[(a,b,c)])
 UVs are returned exactly as stored (v=0 at the TOP of the image).
@@ -52,6 +52,28 @@ def parse_mesh(data):
         return _parse_v1(data, version)
     off = data.index(b"\n") + 1
     major = version[0]
+    if version == "7.00":
+        # Chunk header: name[8], version, size. The Draco payload has its own length.
+        while off + 16 <= len(data):
+            tag, rev, size = struct.unpack_from("<8sII", data, off)
+            off += 16
+            if size > len(data) - off:
+                raise MeshError("truncated v7 chunk")
+            if tag == b"COREMESH" and rev == 2 and size >= 9:
+                length, = struct.unpack_from("<I", data, off)
+                if length != size - 4 or data[off+4:off+9] != b"DRACO":
+                    raise MeshError("invalid Draco chunk")
+                try:
+                    import DracoPy
+                except ImportError as exc:
+                    raise MeshError("install DracoPy to read v7 meshes") from exc
+                mesh = DracoPy.decode(data[off+4:off+size])
+                uv = mesh.tex_coord
+                return dict(version=version, verts=mesh.points.tolist(), faces=mesh.faces.tolist(),
+                            normals=[] if mesh.normals is None else mesh.normals.tolist(),
+                            uvs=[(0., 0.)] * len(mesh.points) if uv is None else uv.tolist(), colors=None)
+            off += size
+        raise MeshError("missing supported v7 COREMESH")
     if major == "2":
         hsize, vsize, fsize, nv, nf = struct.unpack_from("<HBBII", data, off)
         lods = None

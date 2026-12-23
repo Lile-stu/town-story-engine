@@ -6,3 +6,4 @@ opencv-python-headless
 soundfile
 pocketsphinx
 edge-tts
+DracoPy>=2.2
