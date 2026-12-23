@@ -172,14 +172,26 @@ def _walk(inst, B, skip_unions):
                             B.add(_xf(_BOX_V, size, cf), _BOX_F, color, group)
                         B.stats["parts"] += 1
             if tr < 0.98:
-                _decals(x, B, size, cf)
+                _decals(x, B, size, cf, start)
             for item in B.textured[start:]:
                 item["owner"] = B.owner
         _walk(x, B, skip_unions)
 
 
-def _decals(part, builder, size, cf):
+def _surface(builder, start):
+    if len(builder.textured) > start:
+        item = builder.textured[start]
+        return item["v"], item["f"]
+    for kind, group in builder.groups.items():
+        spans = builder.ranges.get(kind)
+        if spans and spans[-1][0] == builder.owner and builder.owner is not None:
+            return group["v"][-1], group["f"][-1] - spans[-1][1]
+    return None
+
+
+def _decals(part, builder, size, cf, start):
     # Roblox NormalId order. UV origin is top left as for mesh textures.
+    surface = _surface(builder, start)
     for child in part.children:
         if child.class_name != "Decal":
             continue
@@ -194,7 +206,25 @@ def _decals(part, builder, size, cf):
         right = np.cross(up, normal)
         uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
         quad = np.array([normal*.502 + right*(u-.5) + up*(.5-v) for u,v in uv])
-        builder.textured.append(dict(v=_xf(quad, size, cf), f=np.array([[0,2,1],[0,3,2]]),
+        verts = _xf(quad, size, cf)
+        faces = np.array([[0,2,1],[0,3,2]])
+        if surface is not None:
+            # Only project onto triangles facing this NormalId. Adjacent faces
+            # can carry independent decals even on a single curved mesh.
+            world, triangles = surface
+            rotation = np.reshape(cf[1], (3, 3))
+            local = (world - cf[0]) @ rotation
+            extents = np.maximum(np.ptp(local, axis=0), 1e-6)
+            unit = (local - (local.min(0) + local.max(0)) / 2) / extents
+            a, b, c = local[np.asarray(triangles).reshape(-1, 3)].transpose(1, 0, 2)
+            normals = np.cross(b-a, c-a)
+            mask = (normals @ normal > 0) & (np.argmax(abs(normals), axis=1) == face % 3)
+            if not mask.any():
+                continue
+            faces = np.asarray(triangles).reshape(-1, 3)[mask]
+            uv = np.column_stack((.5 + unit @ right, .5 - unit @ up))
+            verts = world + (rotation @ normal) * min(.005, max(extents)*.002)
+        builder.textured.append(dict(v=verts, f=faces,
                                      uv=uv, tex=tex, color=props.get("Color3", (1,1,1)), decal=True, alpha=alpha))
 
 

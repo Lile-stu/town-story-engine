@@ -47,8 +47,8 @@ def _vcol_material(kind):
     return m
 
 
-def _tex_material(path, tint):
-    key = (path, tuple(round(t, 3) for t in tint))
+def _tex_material(path, tint, decal=False, alpha=1):
+    key = (path, decal, alpha, tuple(round(t, 3) for t in tint))
     if key in _mats:
         return _mats[key]
     m = bpy.data.materials.new("rbx_tex")
@@ -58,6 +58,13 @@ def _tex_material(path, tint):
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.image = bpy.data.images.load(path, check_existing=True)
     nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
+    if decal:
+        multiply = nt.nodes.new("ShaderNodeMath")
+        multiply.operation = 'MULTIPLY'
+        multiply.inputs[1].default_value = alpha
+        nt.links.new(tex.outputs["Alpha"], multiply.inputs[0])
+        nt.links.new(multiply.outputs[0], b.inputs["Alpha"])
+        m.use_backface_culling = True
     b.inputs["Roughness"].default_value = 0.7
     _mats[key] = m
     return m
@@ -102,26 +109,34 @@ def load(model_id):
             parts.append((_mesh("%s_%s" % (model_id, kind), d[kind + "_v"], d[kind + "_f"], colors=d[kind + "_c"]), _vcol_material(kind)))
     for t in meta["textured"]:
         i = t["index"]
+        if t.get("fallback"):
+            faces = d[f"fallback{i}_f"]
+            me = _mesh(f"{model_id}_fallback{i}", d[f"fallback{i}_v"], faces,
+                       colors=np.tile(t["color"], (len(faces), 1)))
+            parts.append((me, _vcol_material("solid")))
+            continue
         me = _mesh("%s_t%d" % (model_id, i), d["t%d_v" % i], d["t%d_f" % i], uv=d["t%d_uv" % i])
         for p in me.polygons:
             p.use_smooth = True
-        parts.append((me, _tex_material(os.path.join(folder, t["tex"]), t["color"])))
+        parts.append((me, _tex_material(os.path.join(folder, t["tex"]), t["color"], t.get("decal"), t.get("alpha", 1))))
     _cache[model_id] = (parts, meta)
     return _cache[model_id]
 
 
-def place(model_id, loc=(0, 0, 0), yaw=0, scale=1.0, shadows=True, tint=(1, 1, 1)):
+def place(model_id, loc=(0, 0, 0), yaw=0, scale=1.0, shadows=True, tint=(1, 1, 1), rig=False, effects=False):
     parts, meta = load(model_id)
     root = bpy.data.objects.new("model_%s" % model_id, None)
     bpy.context.scene.collection.objects.link(root)
     root.location = loc
     root.rotation_euler = (0, 0, math.radians(yaw))
     root.scale = (scale, scale, scale)
+    objects = []
     for me, mat in parts:
         if not me.materials:
             me.materials.append(mat)
         ob = bpy.data.objects.new(me.name, me)
         bpy.context.scene.collection.objects.link(ob)
+        objects.append(ob)
         ob.parent = root
         ob.color = (tint[0], tint[1], tint[2], 1.0)
         if not shadows:
@@ -129,6 +144,9 @@ def place(model_id, loc=(0, 0, 0), yaw=0, scale=1.0, shadows=True, tint=(1, 1, 1
                 ob.visible_shadow = False
             except Exception:
                 pass
+    if rig or effects:
+        from prop_motion import attach
+        attach(root, objects, meta, rig, effects)
     return root
 
 
