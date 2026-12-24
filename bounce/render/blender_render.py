@@ -120,6 +120,9 @@ for name, avatar in data["actors"].items():
     adir = cdir if os.path.isdir(cdir) and not os.environ.get("PAINTED") else os.path.join(ROOT, "assets", "avatars", avatar)
     rig = rbx_import.import_avatar(adir, name)
     rig["root"].rotation_mode = "XYZ"
+    if name in data.get("split_face", {}):
+        import split_face
+        split_face.attach(rig, data["split_face"][name])
     rigs[name] = rig
     for ob in rig["collection"].objects:
         if ob.type == "MESH":
